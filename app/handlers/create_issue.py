@@ -1,4 +1,5 @@
 # TODO: NEED REFACTORING
+import io
 import logging
 import re
 from aiogram import Bot, Router, F, types
@@ -112,106 +113,133 @@ async def description_inputed_incorrectly(message: types.Message):
 
 # UPLOAD ATTACHMENTS
 
+MAX_ATTACHMENTS = 5
+MAX_VIDEO_DURATION = 60  # seconds
+
+
+async def _download_attachment(message: types.Message, bot: Bot) -> tuple[io.BytesIO, str] | None:
+    """Download a photo or a video from the message,
+    notifies the user and returns None if the attachment is not supported"""
+
+    if message.photo:
+        file_id = message.photo[-1].file_id
+        return await bot.download(file_id), f"{file_id}.jpg"
+
+    if message.video:
+        if message.video.duration > MAX_VIDEO_DURATION:
+            await message.answer(
+                text=_("The video is too long. Please upload a video that is 60 seconds or shorter.")
+            )
+            return None
+        file_id = message.video.file_id
+        return await bot.download(file_id), f"{file_id}.mp4"
+
+    await message.answer(
+        text=_("Only photo or video attachments are supported!"),
+    )
+    return None
+
+
+def _format_summary(data: dict, first_name: str, phone_number: str) -> str:
+    """Build a text preview of the issue that is being created"""
+
+    category = next((title for title, value in CATEGORIES if value == data.get("category")), None)
+
+    return _(
+        "Submit your request\n\n"
+        "<b>Category:</b> {category}\n"
+        "<b>Description:</b> {description}\n"
+        "<b>Attachments:</b> {number} added\n"
+        "<b>Contact:</b> {first_name} {phone_number}").format(
+            category=_(category) if category else _("Other"),
+            description=data.get("description"),
+            number=len(data.get("attachments") or []),
+            first_name=first_name,
+            phone_number=phone_number
+    )
+
+
+async def _show_summary(
+    message: types.Message,
+    state: FSMContext,
+    contact: tuple[str, str],
+    edit: bool = False
+) -> None:
+    """Show collected issue data and ask the user to confirm it"""
+
+    data = await state.get_data()
+    text = _format_summary(data, contact[0], contact[1])
+
+    if edit:
+        await message.edit_text(text=text, reply_markup=confirm_issue_ikb())
+    else:
+        await message.answer(text=text, reply_markup=confirm_issue_ikb())
+
+    await state.set_state(CreateIssue.confirmation)
+
+
+async def _ask_for_contact(message: types.Message, state: FSMContext, prompt: str) -> None:
+    """Ask the user to share a contact"""
+
+    await message.answer(text=prompt, reply_markup=share_contact_kb())
+    await state.set_state(CreateIssue.contact)
+
+
+async def _show_attachments_result(message: types.Message, state: FSMContext) -> None:
+    """Show the summary if the contact is already known, otherwise ask for it"""
+
+    contact = get_user_contact(message.chat.id)
+    if contact:
+        await _show_summary(message, state, contact)
+        return
+
+    await _ask_for_contact(
+        message,
+        state,
+        _("You have uploaded all attachments. Please, share your contact.")
+    )
+
+
 @router.message(CreateIssue.attachments, F.photo | F.video)
 async def add_attachments(message: types.Message, bot: Bot, state: FSMContext):
     """FSM stage that allows user to upload attachments"""
 
     issue = await state.get_data()
     attachments = issue.get("attachments", [])
-    contact = get_user_contact(message.chat.id)
 
-    if len(attachments) < 5:
-        if message.photo:
-            photo_file = await bot.download(message.photo[-1].file_id)
-            photo_name = f"{message.photo[-1].file_id}.jpg"
-            attachments.append((photo_file, photo_name))
-            await state.update_data(attachments=attachments)
-        
-        elif message.video:
-            if message.video.duration > 60:
-                await message.answer(
-                    text=_("The video is too long. Please upload a video that is 60 seconds or shorter.")
-                )
-            else:
-                video_file = await bot.download(message.video.file_id)
-                video_name = f"{message.video.file_id}.mp4"
-                attachments.append((video_file, video_name))
-                await state.update_data(attachments=attachments)
-        
-        else:
-            await message.answer(
-                    text=_("Only photo or video attachments are supported!"),
-                )
-        
-        if len(attachments) < 5:
-            await message.answer(
-                text=_("{} of 5 added! Add more or press <b>Skip</b>").format(len(attachments)),
-                reply_markup=skip_ikb()
-            )
+    if len(attachments) >= MAX_ATTACHMENTS:
+        await _show_attachments_result(message, state)
+        return
 
-    issue = await state.get_data()
-    if len(issue.get("attachments", [])) == 5:
-        if contact:
-            category = [category for category, data in CATEGORIES if issue.get('category') == data]
-            await message.answer(
-                text=_(
-                    "Submit your request\n\n"
-                    "<b>Category:</b> {category}\n"
-                    "<b>Description:</b> {description}\n"
-                    "<b>Attachments:</b> {number} added\n"
-                    "<b>Contact:</b> {first_name} {phone_number}").format(
-                        category=_(category[0]),
-                        description=issue.get('description'),
-                        number=len(issue.get('attachments', [])),
-                        first_name=contact[0],
-                        phone_number=contact[1]
-                ),
-                reply_markup=confirm_issue_ikb()
-            )
-            await state.set_state(CreateIssue.confirmation)
-        else:
-            await message.answer(
-                text=_("You have uploaded all attachments. Please, share your contact."),
-                reply_markup=share_contact_kb()
-            )
-            await state.set_state(CreateIssue.contact)
+    attachment = await _download_attachment(message, bot)
+    if attachment is None:
+        return
+
+    attachments.append(attachment)
+    await state.update_data(attachments=attachments)
+
+    if len(attachments) < MAX_ATTACHMENTS:
+        await message.answer(
+            text=_("{} of 5 added! Add more or press <b>Skip</b>").format(len(attachments)),
+            reply_markup=skip_ikb()
+        )
+        return
+
+    await _show_attachments_result(message, state)
 
 
 # SKIP ATTACHMENTS
 
 @router.callback_query(CreateIssue.attachments, F.data == "skip")
 async def skip_attachments(callback: types.CallbackQuery, state: FSMContext):
-    """If user pressed 'Skip', swithes to contact share or confirmation"""
+    """If user pressed 'Skip', switches to contact share or confirmation"""
 
     contact = get_user_contact(callback.message.chat.id)
     if contact:
-        issue = await state.get_data()
-        category = [category for category, data in CATEGORIES if issue.get('category') == data]
-        attachments = issue.get('attachments')
-        await callback.message.edit_text(
-            text=_(
-                "Submit your request\n\n"
-                "<b>Category:</b> {category}\n"
-                "<b>Description:</b> {description}\n"
-                "<b>Attachments:</b> {number} added\n"
-                "<b>Contact:</b> {first_name} {phone_number}").format(
-                    category=_(category[0]),
-                    description=issue.get('description'),
-                    number=len(attachments) if attachments else 0,
-                    first_name=contact[0],
-                    phone_number=contact[1]
-            ),
-            reply_markup=confirm_issue_ikb()
-        )
-        await state.set_state(CreateIssue.confirmation)
-        await callback.answer()
+        await _show_summary(callback.message, state, contact, edit=True)
     else:
-        await callback.message.answer(
-            text=_("Please, share your contact"),
-            reply_markup=share_contact_kb()
-        )
-        await state.set_state(CreateIssue.contact)
-        await callback.answer()
+        await _ask_for_contact(callback.message, state, _("Please, share your contact"))
+    await callback.answer()
 
 
 # SHARE CONTACT
@@ -221,25 +249,11 @@ async def confirm_request(message: types.Message, state: FSMContext):
     """Confirm request state"""
 
     await state.update_data(contact=message.contact)
-    issue = await state.get_data()
-    category = [category for category, data in CATEGORIES if issue.get('category') == data]
-    attachments = issue.get('attachments')
-    await message.answer(
-        text=_(
-            "Submit your request\n\n"
-            "<b>Category:</b> {category}\n"
-            "<b>Description:</b> {description}\n"
-            "<b>Attachments:</b> {number} added\n"
-            "<b>Contact:</b> {first_name} {phone_number}").format(
-                category=_(category[0]),
-                description=issue.get('description'),
-                number=len(attachments) if attachments else 0,
-                first_name=issue.get('contact').first_name,
-                phone_number=issue.get('contact').phone_number
-        ),
-        reply_markup=confirm_issue_ikb()
+    await _show_summary(
+        message,
+        state,
+        (message.contact.first_name, message.contact.phone_number)
     )
-    await state.set_state(CreateIssue.confirmation)
 
 
 @router.message(CreateIssue.contact, F.photo | F.video | F.text)
@@ -260,22 +274,49 @@ async def add_attachments_exceeded_text(message: types.Message, state: FSMContex
 
 # ISSUE CONFIRMATION
 
-@router.callback_query(CreateIssue.confirmation, F.data == "submit")
-async def process_confirm(callback: types.CallbackQuery, state: FSMContext, i18n: I18n):
+def _build_issue_fields(data: dict, first_name: str, phone_number: str) -> dict:
+    """Build Jira issue fields from the collected user data"""
 
-    issue = await state.get_data()
-    description = issue.get('description')
-    # Jira don't allow newline characters in summary field
+    description = data.get("description") or ""
+    # Jira doesn't allow newline characters in summary field
     clean_description = re.sub(r'\s+', ' ', description).strip()
     summary = clean_description[:50] + "..." if len(clean_description) > 50 else clean_description
-    attachments = issue.get('attachments')
-    locale = i18n.ctx_locale.get()
 
-    if issue.get('contact'):
-        first_name = issue.get('contact').first_name
-        phone_number = issue.get('contact').phone_number
-    else:
-        first_name, phone_number = get_user_contact(callback.message.chat.id)
+    return {
+        "project": {"id": JIRA_PROJECT},
+        "issuetype": {"id": JIRA_ISSUE_TYPE},
+        "customfield_10108": "YOK-584",
+        "summary": summary,
+        "description": description,
+        "labels": [data.get('category'), first_name, phone_number],
+    }
+
+
+def _resolve_contact(data: dict, chat_id: int) -> tuple[str, str]:
+    """Get contact from the FSM data or from the database"""
+
+    contact = data.get("contact")
+    if contact:
+        return contact.first_name, contact.phone_number
+    return get_user_contact(chat_id)
+
+
+def _get_or_create_user_id(chat_id: int, first_name: str, phone_number: str, locale: str) -> int:
+    """Get local user id, creating the user if it is not known yet"""
+
+    user = get_user_id(chat_id)
+    if user:
+        return user[0]
+    return insert_user(chat_id, first_name, phone_number, locale)
+
+
+@router.callback_query(CreateIssue.confirmation, F.data == "submit")
+async def process_confirm(callback: types.CallbackQuery, state: FSMContext, i18n: I18n):
+    """Create the issue in Jira and save it locally"""
+
+    issue = await state.get_data()
+    locale = i18n.ctx_locale.get()
+    first_name, phone_number = _resolve_contact(issue, callback.message.chat.id)
 
     async with ChatActionSender.typing(bot=callback.bot, chat_id=callback.message.chat.id):
         try:
@@ -284,26 +325,16 @@ async def process_confirm(callback: types.CallbackQuery, state: FSMContext, i18n
             issue_key = issue.get("issue_key")
 
             if not issue_key:
-                issue_key = await create_jira_issue({
-                    "project": {"id": JIRA_PROJECT},
-                    "issuetype": {"id": JIRA_ISSUE_TYPE},
-                    "customfield_10108": "YOK-584",
-                    "summary": summary,
-                    "description": description,
-                    "labels": [issue.get('category'), first_name, phone_number],
-                })
+                issue_key = await create_jira_issue(
+                    _build_issue_fields(issue, first_name, phone_number)
+                )
                 await state.update_data(issue_key=issue_key)
 
-            if attachments:
-                await upload_jira_issue_attachments(issue_key, attachments)
+            if issue.get("attachments"):
+                await upload_jira_issue_attachments(issue_key, issue.get("attachments"))
 
-            user = get_user_id(callback.from_user.id)
-            if user:
-                user_id = user[0]
-                insert_issue(user_id, issue_key)
-            else:
-                user_id = insert_user(callback.from_user.id, first_name, phone_number, locale)
-                insert_issue(user_id, issue_key)
+            user_id = _get_or_create_user_id(callback.from_user.id, first_name, phone_number, locale)
+            insert_issue(user_id, issue_key)
 
             await callback.message.edit_text(
                 text=_(
@@ -313,7 +344,6 @@ async def process_confirm(callback: types.CallbackQuery, state: FSMContext, i18n
                 reply_markup=create_issue_ikb()
             )
             await state.clear()
-            await callback.answer()
 
         except JiraFailure as err:
             logging.error(err)
@@ -321,7 +351,8 @@ async def process_confirm(callback: types.CallbackQuery, state: FSMContext, i18n
                 text=_("Something went wrong, try again after few minutes!"),
                 reply_markup=create_issue_ikb()
             )
-            await callback.answer()
+
+    await callback.answer()
 
 
 @router.callback_query(CreateIssue.confirmation, F.data == "cancel")
