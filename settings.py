@@ -11,7 +11,7 @@ load_dotenv()
 # Main config
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 DEFAULT_LOCALE = os.getenv("DEFAULT_LOCALE")
-DEBUG = os.getenv("DEBUG", False).lower() in ("true", "1", "yes")
+DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode='HTML'))
 
 # Jira settings
