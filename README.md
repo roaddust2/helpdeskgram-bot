@@ -2,6 +2,9 @@
 ![Style](https://img.shields.io/badge/style-flake8-blue)
 ![Coverage](https://raw.githubusercontent.com/roaddust2/helpdeskgram-bot/python-coverage-comment-action-data/badge.svg)
 
+[**Telegram bot DEMO**](https://t.me/helpdeskgram_demo_bot)  
+Deployed with [**Railway**](https://railway.com?referralCode=iG3x6V)
+
 # Telegram Helpdesk Bot for Jira | Telegram бот техподдержки
 
 **EN:** This bot is built with **Python 3.10** and the [**Aiogram 3**](https://github.com/aiogram/aiogram) framework. 
