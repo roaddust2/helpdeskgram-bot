@@ -17,9 +17,14 @@ async def on_startup(bot: Bot) -> None:
 
 
 async def on_shutdown(bot: Bot) -> None:
-    """Clean webhook"""
-    await bot.delete_webhook(drop_pending_updates=True)
+    """Close bot session without removing webhook (new replica sets it on startup)"""
     await bot.session.close()
+
+
+def get_web_server_hosts() -> list[str]:
+    """Split comma-separated hosts, allowing dual-stack bind like '0.0.0.0,::'"""
+    hosts = [host.strip() for host in WEB_SERVER_HOST.split(",") if host.strip()]
+    return hosts or ["127.0.0.1"]
 
 
 def main() -> None:
@@ -76,8 +81,8 @@ def main() -> None:
     conn.commit()
     conn.close()
 
-    # Start web server
-    web.run_app(app, host=WEB_SERVER_HOST, port=WEB_SERVER_PORT)
+    # Start web server (multiple hosts allow dual-stack IPv4 + IPv6 binding)
+    web.run_app(app, host=get_web_server_hosts(), port=WEB_SERVER_PORT)
 
 
 if __name__ == "__main__":
