@@ -1,5 +1,6 @@
 ![Python](https://img.shields.io/badge/python-v3.10-blue)
 ![Style](https://img.shields.io/badge/style-flake8-blue)
+![Coverage](https://raw.githubusercontent.com/roaddust2/helpdeskgram-bot/python-coverage-comment-action-data/badge.svg)
 
 # Telegram Helpdesk Bot for Jira | Telegram бот техподдержки
 
