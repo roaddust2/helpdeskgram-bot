@@ -23,8 +23,8 @@ JIRA_ISSUE_TYPE = os.getenv("JIRA_ISSUE_TYPE")
 
 # Webserver settings
 BASE_WEBHOOK_URL = os.getenv("BASE_WEBHOOK_URL")
-WEB_SERVER_HOST = "127.0.0.1"
-WEB_SERVER_PORT = 8080
+WEB_SERVER_HOST = os.getenv("WEB_SERVER_HOST", "127.0.0.1")
+WEB_SERVER_PORT = int(os.getenv("PORT", os.getenv("WEB_SERVER_PORT", "8080")))
 WEBHOOK_PATH = "/webhook"
 JIRA_WEBHOOK_PATH = "/jira/{issue_key}"
 
